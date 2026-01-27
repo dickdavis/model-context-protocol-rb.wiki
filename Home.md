@@ -7,8 +7,8 @@ Provides simple abstractions that allow you to serve prompts, resources, resourc
 ## Getting Started
 
 1. **[Installation](Installation)** - Add the gem to your project
-2. **[Quick Start with Rails](Quick-Start-with-Rails)** - Get up and running with Rails quickly
-3. **[Building an MCP Server](Building-an-MCP-Server)** - Configure and run your MCP server
+2. **[Building an MCP Server](Building-an-MCP-Server)** - Configure and run your MCP server
+3. **[Quick Start with Rails](Quick-Start-with-Rails)** - Full Rails integration example
 
 ## Documentation
 

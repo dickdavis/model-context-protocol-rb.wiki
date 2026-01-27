@@ -1,8 +1,8 @@
 **Getting Started**
 
 * [[Home]]
-* [[Quick Start with Rails]]
 * [[Installation]]
+* [[Quick Start with Rails]]
 
 **Server Guide**
 
