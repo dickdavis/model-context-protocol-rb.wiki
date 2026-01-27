@@ -79,7 +79,9 @@ class ModelContextProtocolController < ActionController::API
   def build_registry
     ModelContextProtocol::Server::Registry.new do
       tools do
-        # Implement user authorization logic to dynamically build registry
+        # Implement user authorization logic to dynamically build registry.
+        # When the available tools change between requests (e.g., user gains
+        # new permissions), list_changed notifications are sent automatically.
         register TestTool if current_user.authorized_for?(TestTool)
       end
     end

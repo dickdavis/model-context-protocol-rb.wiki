@@ -205,14 +205,12 @@ The registry is configured using `ModelContextProtocol::Server::Registry.new` an
 
 | Block Type | Options | Description |
 |------------|---------|-------------|
-| `prompts` | `list_changed: Boolean` | Register prompt handlers with optional list change notifications |
-| `resources` | `list_changed: Boolean`, `subscribe: Boolean` | Register resource handlers with optional list change notifications and subscriptions |
+| `prompts` | - | Register prompt handlers |
+| `resources` | `subscribe: Boolean` | Register resource handlers with optional subscriptions |
 | `resource_templates` | - | Register resource template handlers |
-| `tools` | `list_changed: Boolean` | Register tool handlers with optional list change notifications |
+| `tools` | - | Register tool handlers |
 
 Within each block, use `register ClassName` to register your handlers.
-
-**Note:** The `list_changed` and `subscribe` options are accepted for capability advertisement but the  list changed notification functionality is not yet implemented (see the Feature Support table in the README).
 
 **Example:**
 ```ruby
@@ -222,7 +220,7 @@ config.registry = ModelContextProtocol::Server::Registry.new do
     register AnotherPrompt
   end
 
-  resources do
+  resources subscribe: true do
     register MyResource
   end
 
@@ -231,3 +229,51 @@ config.registry = ModelContextProtocol::Server::Registry.new do
   end
 end
 ```
+
+## List Changed Notifications
+
+When using the Streamable HTTP transport, the server automatically supports list changed notifications for prompts, resources, and tools. This feature allows the server to notify connected clients when the available handlers change between requests.
+
+**How it works:**
+
+1. When a session is created during initialization, the server stores the current list of registered handler names in Redis
+2. On subsequent requests for that session, the server compares the current handlers against the stored list
+3. If handlers have been added or removed, the server sends the appropriate notification:
+   - `notifications/prompts/list_changed`
+   - `notifications/resources/list_changed`
+   - `notifications/tools/list_changed`
+4. The stored handler list is then updated for future comparisons
+
+**Use cases:**
+
+- **Permission-based access**: Different users may have access to different tools based on their subscription tier or role
+- **Feature flags**: Enable or disable handlers based on feature flags without restarting the server
+- **Dynamic registration**: Add or remove handlers based on runtime conditions
+
+**Example: Permission-based tools**
+
+```ruby
+# In a Rails controller
+def mcp
+  server = ModelContextProtocol::Server.new do |config|
+    config.name = "MyServer"
+    config.version = "1.0.0"
+    config.transport = { type: :streamable_http, env: request.env }
+
+    config.registry = ModelContextProtocol::Server::Registry.new do
+      tools do
+        register BasicTool
+        register PremiumTool if current_user.premium?
+        register AdminTool if current_user.admin?
+      end
+    end
+  end
+
+  result = server.start
+  # ... handle result
+end
+```
+
+In this example, if a user upgrades their account mid-session, the next request will automatically trigger a `notifications/tools/list_changed` notification, allowing the client to refresh its tool list.
+
+**Note:** List changed notifications are only supported with the Streamable HTTP transport. The STDIO transport does not support this feature as handlers are static for the lifetime of the connection.
