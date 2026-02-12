@@ -4,76 +4,56 @@ The `model-context-protocol-rb` works out of the box with any valid Rack request
 
 Here's an example of how you can easily integrate with Rails.
 
-## Configure Redis
+## Configure the Server
 
-Configure Redis in an initializer. The streamable HTTP transport uses only 2 background threads regardless of concurrent connections, preventing thread proliferation and memory issues.
+Configure the MCP server in an initializer. The streamable HTTP transport uses only 2 background threads regardless of concurrent connections, preventing thread proliferation and memory issues. Redis configuration is included directly in the transport configuration block:
 
 ```ruby
 # config/initializers/model_context_protocol.rb
 require "model_context_protocol"
 
-ModelContextProtocol::Server.configure_redis do |config|
+ModelContextProtocol::Server.with_streamable_http_transport do |config|
+  config.name = "MyMCPServer"
+  config.title = "My MCP Server"
+  config.version = "1.0.0"
+  config.instructions = <<~INSTRUCTIONS
+    This server provides prompts, tools, and resources for interacting with my app.
+
+    Key capabilities:
+    - Does this one thing
+    - Does this other thing
+    - Oh, yeah, and it does that one thing, too
+
+    Use this server when you need to do stuff.
+  INSTRUCTIONS
+
+  # Redis configuration (required for streamable HTTP transport)
   config.redis_url = ENV.fetch("REDIS_URL", "redis://localhost:6379/0")
-  config.pool_size = 20
-  config.pool_timeout = 5
-  config.enable_reaper = true
-  config.reaper_interval = 60
-  config.idle_timeout = 300
+  config.redis_pool_size = 20
+
+  config.registry = ModelContextProtocol::Server::Registry.new do
+    prompts do
+      register MyPrompt
+    end
+
+    resources do
+      register MyResource
+    end
+
+    tools do
+      register MyTool
+    end
+  end
 end
 ```
 
 ## Configure Puma
 
-Configure Puma to manage the MCP server lifecycle. This configuration works for both single mode (development) and clustered mode (production).
+Use the provided Puma plugin to manage the MCP server lifecycle. The plugin handles both single mode (development) and clustered mode (production):
 
 ```ruby
 # config/puma.rb
-
-workers ENV.fetch("WEB_CONCURRENCY", 0).to_i
-
-mcp_setup = -> {
-  ModelContextProtocol::Server.with_streamable_http_transport do |config|
-    config.name = "MyMCPServer"
-    config.title = "My MCP Server"
-    config.version = "1.0.0"
-    config.instructions = <<~INSTRUCTIONS
-      This server provides prompts, tools, and resources for interacting with my app.
-
-      Key capabilities:
-      - Does this one thing
-      - Does this other thing
-      - Oh, yeah, and it does that one thing, too
-
-      Use this server when you need to do stuff.
-    INSTRUCTIONS
-
-    config.registry = ModelContextProtocol::Server::Registry.new do
-      prompts do
-        register MyPrompt
-      end
-
-      resources do
-        register MyResource
-      end
-
-      tools do
-        register MyTool
-      end
-    end
-  end
-}
-
-mcp_shutdown = -> { ModelContextProtocol::Server.shutdown }
-
-# Clustered mode: workers fork, so each needs its own MCP server
-on_worker_boot(&mcp_setup)
-on_worker_shutdown(&mcp_shutdown)
-
-# Single mode: on_worker_boot isn't called, so set up directly
-if ENV.fetch("WEB_CONCURRENCY", 0).to_i.zero?
-  mcp_setup.call
-  at_exit(&mcp_shutdown)
-end
+plugin :mcp
 ```
 
 ## Set Routes

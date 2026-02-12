@@ -82,58 +82,65 @@ server.start
 
 For HTTP-based MCP servers (e.g., Rails applications), use the streamable HTTP transport. This uses only 2 background threads regardless of concurrent connections.
 
-### Configure Redis
+### Configure the Server
+
+Configure the MCP server in an initializer. Redis configuration is included directly in the transport configuration block:
 
 ```ruby
 # config/initializers/model_context_protocol.rb
 
-ModelContextProtocol::Server.configure_redis do |config|
-  config.redis_url = ENV.fetch('REDIS_URL')
-  config.pool_size = 20
+ModelContextProtocol::Server.with_streamable_http_transport do |config|
+  config.name = "MyMCPServer"
+  config.version = "1.0.0"
+
+  # Redis configuration (required for streamable HTTP transport)
+  config.redis_url = ENV.fetch("REDIS_URL")
+  config.redis_pool_size = 20
+
+  config.registry = ModelContextProtocol::Server::Registry.new do
+    prompts do
+      register MyPrompt
+    end
+
+    resources do
+      register MyResource
+    end
+
+    tools do
+      register MyTool
+    end
+  end
 end
 ```
 
 ### Configure Puma
 
-Configure Puma to manage the MCP server lifecycle. This configuration works for both single mode (development) and clustered mode (production).
+If your app uses Puma as the web server, use the provided plugin to manage the MCP server lifecycle. The plugin handles both single mode (development) and clustered mode (production):
 
-In clustered mode, Puma forks worker processes. Background threads don't survive the fork, so each worker must set up its own MCP server instance. In single mode, there's no forking, so setup happens directly.
+```ruby
+# config/puma.rb
+plugin :mcp
+```
+
+Alternatively, you can manually manage the MCP server lifecycle. This configuration works for both single mode (development) and clustered mode (production).
+
+In clustered mode, Puma forks worker processes. Background threads don't survive the fork, so each worker must start the MCP server after forking. In single mode, there's no forking, so setup happens directly.
 
 ```ruby
 # config/puma.rb
 
 workers ENV.fetch("WEB_CONCURRENCY", 0).to_i
 
-mcp_setup = -> {
-  ModelContextProtocol::Server.with_streamable_http_transport do |config|
-    config.name = "MyMCPServer"
-    config.version = "1.0.0"
+mcp_start = ->(*) { ModelContextProtocol::Server.start unless ModelContextProtocol::Server.running? }
+mcp_shutdown = ->(*) { ModelContextProtocol::Server.shutdown }
 
-    config.registry = ModelContextProtocol::Server::Registry.new do
-      prompts do
-        register MyPrompt
-      end
-
-      resources do
-        register MyResource
-      end
-
-      tools do
-        register MyTool
-      end
-    end
-  end
-}
-
-mcp_shutdown = -> { ModelContextProtocol::Server.shutdown }
-
-# Clustered mode: workers fork, so each needs its own MCP server
-on_worker_boot(&mcp_setup)
+# Clustered mode: workers fork, so start threads after fork
+on_worker_boot(&mcp_start)
 on_worker_shutdown(&mcp_shutdown)
 
-# Single mode: on_worker_boot isn't called, so set up directly
+# Single mode: start directly (no forking)
 if ENV.fetch("WEB_CONCURRENCY", 0).to_i.zero?
-  mcp_setup.call
+  mcp_start.call
   at_exit(&mcp_shutdown)
 end
 ```
@@ -212,6 +219,13 @@ When using `Server.with_streamable_http_transport`, the following additional opt
 
 | Option | Type | Required | Default | Description |
 |--------|------|----------|---------|-------------|
+| `redis_url` | String | Yes | - | Redis connection URL (`redis://` or `rediss://`) |
+| `redis_pool_size` | Integer | No | `20` | Connection pool size |
+| `redis_pool_timeout` | Integer | No | `5` | Pool checkout timeout in seconds |
+| `redis_enable_reaper` | Boolean | No | `true` | Enable connection reaping |
+| `redis_reaper_interval` | Integer | No | `60` | Reaper check interval in seconds |
+| `redis_idle_timeout` | Integer | No | `300` | Idle connection timeout in seconds |
+| `redis_ssl_params` | Hash | No | `nil` | SSL parameters for `rediss://` URLs |
 | `require_sessions` | Boolean | No | `false` | Require MCP session IDs for all requests |
 | `validate_origin` | Boolean | No | `true` | Validate Origin header for CSRF protection |
 | `allowed_origins` | Array | No | localhost variants | List of permitted CORS origins |
@@ -235,42 +249,47 @@ The following class-level methods delegate to the singleton `Server.instance`, w
 
 ## Redis Configuration
 
-The `:streamable_http` transport requires Redis to be configured globally before use:
+The streamable HTTP transport requires Redis. Redis options are configured directly in the `with_streamable_http_transport` block using the `redis_*` attributes:
 
 ```ruby
-ModelContextProtocol::Server.configure_redis do |config|
-  config.redis_url = ENV.fetch('REDIS_URL')
-  config.pool_size = 20
-  config.pool_timeout = 5
-  config.enable_reaper = true
-  config.reaper_interval = 60
-  config.idle_timeout = 300
+ModelContextProtocol::Server.with_streamable_http_transport do |config|
+  config.name = "MyMCPServer"
+  config.version = "1.0.0"
+
+  config.redis_url = ENV.fetch("REDIS_URL")
+  config.redis_pool_size = 20
+  config.redis_pool_timeout = 5
+  config.redis_enable_reaper = true
+  config.redis_reaper_interval = 60
+  config.redis_idle_timeout = 300
+
+  config.registry = # ...
 end
 ```
 
 | Option | Type | Required | Default | Description |
 |--------|------|----------|---------|-------------|
-| `redis_url` | String | Yes | - | Redis connection URL |
-| `pool_size` | Integer | No | `20` | Connection pool size |
-| `pool_timeout` | Integer | No | `5` | Pool checkout timeout in seconds |
-| `enable_reaper` | Boolean | No | `true` | Enable connection reaping |
-| `reaper_interval` | Integer | No | `60` | Reaper check interval in seconds |
-| `idle_timeout` | Integer | No | `300` | Idle connection timeout in seconds |
-| `ssl_params` | Hash | No | `nil` | SSL parameters passed to the Redis client (only applied for `rediss://` URLs) |
+| `redis_url` | String | Yes | - | Redis connection URL (`redis://` or `rediss://`) |
+| `redis_pool_size` | Integer | No | `20` | Connection pool size |
+| `redis_pool_timeout` | Integer | No | `5` | Pool checkout timeout in seconds |
+| `redis_enable_reaper` | Boolean | No | `true` | Enable connection reaping |
+| `redis_reaper_interval` | Integer | No | `60` | Reaper check interval in seconds |
+| `redis_idle_timeout` | Integer | No | `300` | Idle connection timeout in seconds |
+| `redis_ssl_params` | Hash | No | `nil` | SSL parameters passed to the Redis client (only applied for `rediss://` URLs) |
 
 ### SSL Configuration for Hosted Redis
 
 Some hosted Redis providers (such as Heroku Redis) use self-signed certificates for SSL connections. If you encounter certificate verification errors like `SSL_connect returned=1 errno=0 ... certificate verify failed (self-signed certificate in certificate chain)`, you can configure SSL parameters to allow these connections:
 
 ```ruby
-ModelContextProtocol::Server.configure_redis do |config|
-  config.redis_url = ENV.fetch('REDIS_URL')
-  config.ssl_params = { verify_mode: OpenSSL::SSL::VERIFY_NONE }
-  # ... other options
+ModelContextProtocol::Server.with_streamable_http_transport do |config|
+  # ...
+  config.redis_url = ENV.fetch("REDIS_URL")
+  config.redis_ssl_params = { verify_mode: OpenSSL::SSL::VERIFY_NONE }
 end
 ```
 
-**Note:** The `ssl_params` option is only applied when the Redis URL uses the `rediss://` scheme (Redis over SSL). For standard `redis://` connections, this option is ignored.
+**Note:** The `redis_ssl_params` option is only applied when the Redis URL uses the `rediss://` scheme (Redis over SSL). For standard `redis://` connections, this option is ignored.
 
 ## Server Logging Configuration
 
