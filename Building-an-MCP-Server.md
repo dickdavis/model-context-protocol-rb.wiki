@@ -4,8 +4,12 @@ Build a simple MCP server by registering your prompts, resources, resource templ
 
 > **Looking for a quick start?** See the [Quick Start with Rails](Quick-Start-with-Rails) guide for a complete Rails integration example.
 
+## STDIO Transport (Default)
+
+For command-line MCP servers that communicate via standard input/output:
+
 ```ruby
-server = ModelContextProtocol::Server.new do |config|
+server = ModelContextProtocol::Server.with_stdio_transport do |config|
   # Name of the MCP server (intended for programmatic use)
   config.name = "MCPDevelopmentServer"
 
@@ -50,17 +54,6 @@ server = ModelContextProtocol::Server.new do |config|
     request_id: SecureRandom.uuid
   }
 
-  # Optional: explicitly specify STDIO as the transport
-  # This is not necessary as STDIO is the default transport
-  # config.transport = { type: :stdio }
-
-  # Optional: configure streamable HTTP transport if required
-  # config.transport = {
-  #   type: :streamable_http,
-  #   env: request.env,
-  #   session_ttl: 3600 # Optional: session timeout in seconds (default: 3600)
-  # }
-
   # Register prompts, resources, resource templates, and tools
   config.registry = ModelContextProtocol::Server::Registry.new do
     prompts do
@@ -85,6 +78,101 @@ end
 server.start
 ```
 
+## Streamable HTTP Transport
+
+For HTTP-based MCP servers (e.g., Rails applications), use the streamable HTTP transport. This uses only 2 background threads regardless of concurrent connections.
+
+### Configure Redis
+
+```ruby
+# config/initializers/model_context_protocol.rb
+
+ModelContextProtocol::Server.configure_redis do |config|
+  config.redis_url = ENV.fetch('REDIS_URL')
+  config.pool_size = 20
+end
+```
+
+### Configure Puma
+
+Configure Puma to manage the MCP server lifecycle. This configuration works for both single mode (development) and clustered mode (production).
+
+In clustered mode, Puma forks worker processes. Background threads don't survive the fork, so each worker must set up its own MCP server instance. In single mode, there's no forking, so setup happens directly.
+
+```ruby
+# config/puma.rb
+
+workers ENV.fetch("WEB_CONCURRENCY", 0).to_i
+
+mcp_setup = -> {
+  ModelContextProtocol::Server.with_streamable_http_transport do |config|
+    config.name = "MyMCPServer"
+    config.version = "1.0.0"
+
+    config.registry = ModelContextProtocol::Server::Registry.new do
+      prompts do
+        register MyPrompt
+      end
+
+      resources do
+        register MyResource
+      end
+
+      tools do
+        register MyTool
+      end
+    end
+  end
+}
+
+mcp_shutdown = -> { ModelContextProtocol::Server.shutdown }
+
+# Clustered mode: workers fork, so each needs its own MCP server
+on_worker_boot(&mcp_setup)
+on_worker_shutdown(&mcp_shutdown)
+
+# Single mode: on_worker_boot isn't called, so set up directly
+if ENV.fetch("WEB_CONCURRENCY", 0).to_i.zero?
+  mcp_setup.call
+  at_exit(&mcp_shutdown)
+end
+```
+
+### Serve (per request)
+
+```ruby
+# In your controller
+def handle
+  result = ModelContextProtocol::Server.serve(
+    env: request.env,
+    session_context: { user_id: current_user.id }
+  )
+  # Handle result...
+end
+```
+
+### Session Context
+
+The `session_context` passed to `Server.serve` is automatically merged with `config.context` and available via the `context` method in handlers:
+
+```ruby
+class MyTool < ModelContextProtocol::Server::Tool
+  define do
+    name "my_tool"
+    description "Example tool"
+    input_schema do
+      { type: "object", properties: {} }
+    end
+  end
+
+  def call
+    user_id = context[:user_id]
+    # Use for authorization, logging, etc.
+    respond_with content: text_content(text: "Done")
+  end
+end
+```
+
 ## Server Configuration Options
 
 The following table details all available configuration options for the MCP server:
@@ -97,7 +185,6 @@ The following table details all available configuration options for the MCP serv
 | `instructions` | String | No | - | Instructions for how the MCP server should be used by LLMs |
 | `pagination` | Hash/Boolean | No | See pagination table | Pagination configuration (or `false` to disable) |
 | `context` | Hash | No | `{}` | Contextual variables available to prompts, resources, and tools |
-| `transport` | Hash | No | `{ type: :stdio }` | Transport configuration |
 | `registry` | Registry | Yes | - | Registry containing prompts, resources, and tools |
 
 ## Pagination Configuration Options
@@ -112,29 +199,39 @@ When `pagination` is set to a Hash, the following options are available:
 
 **Note:** Set `config.pagination = false` to completely disable pagination support.
 
-## Transport Configuration Options
+## Transport Types
 
-The transport configuration supports two types: `:stdio` (default) and `:streamable_http`.
+The transport type is determined by which factory method you use:
 
-### STDIO Transport
+- `Server.with_stdio_transport` — for command-line MCP servers that communicate via stdin/stdout
+- `Server.with_streamable_http_transport` — for HTTP-based MCP servers (e.g., Rails applications)
 
-```ruby
-config.transport = { type: :stdio }  # This is the default, can be omitted
-```
+### Streamable HTTP Configuration Options
 
-### Streamable HTTP Transport
-
-```ruby
-config.transport = { type: :streamable_http, env: request.env }
-```
-
-When using `:streamable_http` transport, the following options are available:
+When using `Server.with_streamable_http_transport`, the following additional options are available on the configuration:
 
 | Option | Type | Required | Default | Description |
 |--------|------|----------|---------|-------------|
-| `type` | Symbol | Yes | `:stdio` | Must be `:streamable_http` for HTTP transport |
+| `require_sessions` | Boolean | No | `false` | Require MCP session IDs for all requests |
+| `validate_origin` | Boolean | No | `true` | Validate Origin header for CSRF protection |
+| `allowed_origins` | Array | No | localhost variants | List of permitted CORS origins |
 | `session_ttl` | Integer | No | `3600` | Session timeout in seconds (1 hour) |
-| `env` | Hash | No | - | Rack environment hash (for Rails integration) |
+| `ping_timeout` | Integer | No | `10` | Ping response timeout in seconds |
+
+### Class-Level API Reference
+
+The following class-level methods delegate to the singleton `Server.instance`, which is automatically set by the factory methods:
+
+| Method | Description |
+|--------|-------------|
+| `Server.with_stdio_transport { \|config\| ... }` | Create server with stdio transport |
+| `Server.with_streamable_http_transport { \|config\| ... }` | Create server with streamable HTTP transport |
+| `Server.start` | Start the server's transport layer |
+| `Server.serve(env:, session_context:)` | Handle an HTTP request (streamable HTTP only) |
+| `Server.shutdown` | Stop background threads and clean up |
+| `Server.configured?` | Check if a server instance has been configured |
+| `Server.running?` | Check if the server's transport is active |
+| `Server.reset!` | Shutdown and clear the instance (useful in tests) |
 
 ## Redis Configuration
 
@@ -252,28 +349,43 @@ When using the Streamable HTTP transport, the server automatically supports list
 
 **Example: Permission-based tools**
 
-```ruby
-# In a Rails controller
-def mcp
-  server = ModelContextProtocol::Server.new do |config|
-    config.name = "MyServer"
-    config.version = "1.0.0"
-    config.transport = { type: :streamable_http, env: request.env }
+Register all possible handlers at configuration time and check authorization within each handler using `context`:
 
-    config.registry = ModelContextProtocol::Server::Registry.new do
-      tools do
-        register BasicTool
-        register PremiumTool if current_user.premium?
-        register AdminTool if current_user.admin?
-      end
+```ruby
+# config/initializers/model_context_protocol.rb
+ModelContextProtocol::Server.with_streamable_http_transport do |config|
+  config.name = "MyServer"
+  config.version = "1.0.0"
+  config.registry = ModelContextProtocol::Server::Registry.new do
+    tools do
+      register BasicTool
+      register PremiumTool
+      register AdminTool
+    end
+  end
+end
+
+# app/mcp/tools/premium_tool.rb
+class PremiumTool < ModelContextProtocol::Server::Tool
+  define do
+    name "premium_tool"
+    description "Premium feature"
+    input_schema do
+      { type: "object", properties: {} }
     end
   end
 
-  result = server.start
-  # ... handle result
+  def call
+    user = User.find(context[:user_id])
+
+    unless user.premium?
+      return respond_with error: "Premium subscription required"
+    end
+
+    # Proceed with premium operation...
+    respond_with content: text_content(text: "Premium operation completed")
+  end
 end
 ```
-
-In this example, if a user upgrades their account mid-session, the next request will automatically trigger a `notifications/tools/list_changed` notification, allowing the client to refresh its tool list.
 
 **Note:** List changed notifications are only supported with the Streamable HTTP transport. The STDIO transport does not support this feature as handlers are static for the lifetime of the connection.
