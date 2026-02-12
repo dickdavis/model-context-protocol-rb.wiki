@@ -31,7 +31,7 @@ ModelContextProtocol::Server.with_streamable_http_transport do |config|
   config.redis_url = ENV.fetch("REDIS_URL", "redis://localhost:6379/0")
   config.redis_pool_size = 20
 
-  config.registry = ModelContextProtocol::Server::Registry.new do
+  config.registry do
     prompts do
       register MyPrompt
     end
@@ -146,23 +146,9 @@ end
 
 ## Dynamic Registry with Authorization
 
-If you need to dynamically register handlers based on user permissions, you can build the registry at setup time with all possible handlers, then use `context` within handlers to check authorization:
+If you need to dynamically register handlers based on user permissions, you can register all possible handlers at setup time, then use `context` within handlers to check authorization:
 
 ```ruby
-# app/lib/my_app/mcp_registry.rb
-module MyApp
-  class McpRegistry
-    def self.build
-      ModelContextProtocol::Server::Registry.new do
-        tools do
-          register AdminTool
-          register UserTool
-        end
-      end
-    end
-  end
-end
-
 # app/mcp/tools/admin_tool.rb
 class AdminTool < ModelContextProtocol::Server::Tool
   define do

@@ -55,7 +55,7 @@ server = ModelContextProtocol::Server.with_stdio_transport do |config|
   }
 
   # Register prompts, resources, resource templates, and tools
-  config.registry = ModelContextProtocol::Server::Registry.new do
+  config.registry do
     prompts do
       register TestPrompt
     end
@@ -97,7 +97,7 @@ ModelContextProtocol::Server.with_streamable_http_transport do |config|
   config.redis_url = ENV.fetch("REDIS_URL")
   config.redis_pool_size = 20
 
-  config.registry = ModelContextProtocol::Server::Registry.new do
+  config.registry do
     prompts do
       register MyPrompt
     end
@@ -192,7 +192,7 @@ The following table details all available configuration options for the MCP serv
 | `instructions` | String | No | - | Instructions for how the MCP server should be used by LLMs |
 | `pagination` | Hash/Boolean | No | See pagination table | Pagination configuration (or `false` to disable) |
 | `context` | Hash | No | `{}` | Contextual variables available to prompts, resources, and tools |
-| `registry` | Registry | Yes | - | Registry containing prompts, resources, and tools |
+| `registry` | Block | Yes | - | Block defining prompts, resources, and tools |
 
 ## Pagination Configuration Options
 
@@ -263,7 +263,9 @@ ModelContextProtocol::Server.with_streamable_http_transport do |config|
   config.redis_reaper_interval = 60
   config.redis_idle_timeout = 300
 
-  config.registry = # ...
+  config.registry do
+    # ...
+  end
 end
 ```
 
@@ -317,7 +319,7 @@ end
 
 ## Registry Configuration Options
 
-The registry is configured using `ModelContextProtocol::Server::Registry.new` and supports the following block types:
+The registry is configured using `config.registry` with a block and supports the following block types:
 
 | Block Type | Options | Description |
 |------------|---------|-------------|
@@ -330,7 +332,7 @@ Within each block, use `register ClassName` to register your handlers.
 
 **Example:**
 ```ruby
-config.registry = ModelContextProtocol::Server::Registry.new do
+config.registry do
   prompts do
     register MyPrompt
     register AnotherPrompt
@@ -375,7 +377,7 @@ Register all possible handlers at configuration time and check authorization wit
 ModelContextProtocol::Server.with_streamable_http_transport do |config|
   config.name = "MyServer"
   config.version = "1.0.0"
-  config.registry = ModelContextProtocol::Server::Registry.new do
+  config.registry do
     tools do
       register BasicTool
       register PremiumTool
