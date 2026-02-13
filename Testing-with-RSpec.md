@@ -282,3 +282,40 @@ RSpec.describe UserGreetingTool, type: :mcp do
   end
 end
 ```
+
+## Shared Contexts
+
+### Managed MCP Lifecycle
+
+When testing controllers or integration points that depend on a running MCP server, include the `"with managed mcp lifecycle"` shared context. It handles server startup and shutdown so your tests don't need boilerplate `around` blocks.
+
+The shared context assumes the server has already been configured (e.g., via a Rails initializer). It does **not** call `Server.reset!`, so `Server.instance` persists across examples — just as it would in production.
+
+Each example is wrapped in an `around` hook that:
+
+1. Starts the server transport (`Server.start`)
+2. Runs the example
+3. Shuts down the transport (`Server.shutdown`)
+
+To suppress server logging in tests, configure it in your initializer:
+
+```ruby
+# config/initializers/mcp.rb
+ModelContextProtocol::Server.configure_server_logging do |config|
+  config.logdev = Rails.env.test? ? File::NULL : $stderr
+end
+```
+
+```ruby
+# spec/controllers/mcp_controller_spec.rb
+RSpec.describe McpController do
+  include_context "with managed mcp lifecycle"
+
+  describe "POST /" do
+    it "returns a successful response" do
+      post mcp_post_url, params: initialize_params, as: :json
+      expect(response).to have_http_status(:ok)
+    end
+  end
+end
+```
