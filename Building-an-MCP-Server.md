@@ -154,7 +154,16 @@ def handle
     env: request.env,
     session_context: { user_id: current_user.id }
   )
-  # Handle result...
+
+  response.headers.merge!(result[:headers]) if result[:headers]
+
+  if result[:stream]
+    result[:stream_proc]&.call(response.stream)
+  else
+    render json: result[:json], status: result[:status] || 200
+  end
+ensure
+  response.stream.close rescue nil
 end
 ```
 
@@ -226,7 +235,7 @@ When using `Server.with_streamable_http_transport`, the following additional opt
 | `redis_reaper_interval` | Integer | No | `60` | Reaper check interval in seconds |
 | `redis_idle_timeout` | Integer | No | `300` | Idle connection timeout in seconds |
 | `redis_ssl_params` | Hash | No | `nil` | SSL parameters for `rediss://` URLs |
-| `require_sessions` | Boolean | No | `false` | Require MCP session IDs for all requests |
+| `require_sessions` | Boolean | No | `true` | Require MCP session IDs for all requests |
 | `validate_origin` | Boolean | No | `true` | Validate Origin header for CSRF protection |
 | `allowed_origins` | Array | No | localhost variants | List of permitted CORS origins |
 | `session_ttl` | Integer | No | `3600` | Session timeout in seconds (1 hour) |

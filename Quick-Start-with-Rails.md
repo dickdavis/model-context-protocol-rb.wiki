@@ -86,34 +86,22 @@ class ModelContextProtocolController < ActionController::API
         request_id: request.request_id
       }
     )
-    handle_mcp_response(result)
-  end
 
-  private
+    response.headers.merge!(result[:headers]) if result[:headers]
 
-  def handle_mcp_response(result)
     if result[:stream]
-      setup_streaming_headers(result[:headers])
       stream_response(result[:stream_proc])
     else
-      render_json_response(result)
+      render json: result[:json], status: result[:status] || 200
     end
   end
 
-  def setup_streaming_headers(headers)
-    response.headers.merge!(headers)
-  end
+  private
 
   def stream_response(stream_proc)
     stream_proc&.call(response.stream)
   ensure
     response.stream.close rescue nil
-  end
-
-  def render_json_response(result)
-    render json: result[:json],
-      status: result[:status] || 200,
-      headers: result[:headers] || {}
   end
 end
 ```
