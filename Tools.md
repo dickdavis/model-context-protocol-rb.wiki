@@ -17,6 +17,8 @@ Use the `define` block to set [tool properties](https://spec.modelcontextprotoco
 | `description` | Short description of what the tool does |
 | `input_schema` | JSON schema block for validating tool inputs |
 | `output_schema` | JSON schema block for validating structured content outputs |
+| `annotations` | Block using a DSL to define [tool annotations](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#tool) (e.g., `read_only_hint`, `destructive_hint`, `open_world_hint`) |
+| `security_schemes` | Block returning an array of [security scheme](https://developers.openai.com/apps-sdk/build/auth/) hashes (e.g., `noauth`, `oauth2`) |
 
 ## Tool Methods
 
@@ -441,6 +443,87 @@ class TestToolWithProgressableAndCancellable < ModelContextProtocol::Server::Too
     response = text_content(text: "Successfully processed #{result.length} items: #{result.join(", ")}")
 
     respond_with content: response
+  end
+end
+```
+
+### Tool Annotations
+
+Tools can use [annotations](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#tool) to provide hints about their behavior to clients. The annotations block uses a validated DSL with the following methods:
+
+| Method | Type | Description |
+|--------|------|-------------|
+| `read_only_hint` | Boolean | If `true`, the tool does not modify its environment (default: `false`) |
+| `destructive_hint` | Boolean | If `true`, the tool may perform destructive updates (default: `true`). Only meaningful when `read_only_hint` is `false` |
+| `idempotent_hint` | Boolean | If `true`, calling the tool repeatedly with the same arguments has no additional effect (default: `false`). Only meaningful when `read_only_hint` is `false` |
+| `open_world_hint` | Boolean | If `true`, the tool may interact with external entities (default: `true`) |
+
+```ruby
+class TestToolWithAnnotations < ModelContextProtocol::Server::Tool
+  define do
+    name "fetch"
+    description "Fetch the full contents of a single resource"
+    input_schema do
+      {
+        type: "object",
+        properties: {
+          id: {
+            type: "string",
+            description: "Unique identifier of the resource to fetch"
+          }
+        },
+        required: ["id"]
+      }
+    end
+    annotations do
+      read_only_hint true
+      open_world_hint false
+    end
+  end
+
+  def call
+    id = arguments[:id]
+    client_logger.info("Fetching resource #{id}")
+
+    respond_with content: text_content(text: "Contents of resource #{id}")
+  end
+end
+```
+
+### Security Schemes
+
+This is an example of a tool that declares [security schemes](https://developers.openai.com/apps-sdk/build/auth/) to indicate authentication requirements:
+
+```ruby
+class TestToolWithSecuritySchemes < ModelContextProtocol::Server::Tool
+  define do
+    name "search"
+    description "Search indexed documents"
+    input_schema do
+      {
+        type: "object",
+        properties: {
+          q: {
+            type: "string",
+            description: "Search query"
+          }
+        },
+        required: ["q"]
+      }
+    end
+    security_schemes do
+      [
+        {type: "noauth"},
+        {type: "oauth2", scopes: ["search.read"]}
+      ]
+    end
+  end
+
+  def call
+    query = arguments[:q]
+    client_logger.info("Searching for: #{query}")
+
+    respond_with content: text_content(text: "Results for '#{query}'")
   end
 end
 ```
